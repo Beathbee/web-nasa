@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compatibilidad Espacial | NASA Space Apps</title>
+  <link rel="icon" href="{{ url_for('static', filename='logo_nasa.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+</head>
+<body data-destino="Luna">
+
+<header class="top">
+  <img class="logo" src="{{ url_for('static', filename='logo_nasa.png') }}" alt="NASA"
+       onerror="this.onerror=null;this.src='https://upload.wikimedia.org/wikipedia/commons/e/e5/NASA_logo.svg'">
+  <div>
+    <h1>Compatibilidad Espacial</h1>
+    <p>Qué tanto se parece un lugar de la Tierra a la Luna o a Marte, del 0 al 100&nbsp;%.</p>
+  </div>
+</header>
+
+<div class="app">
+
+  <!-- ====================================================== Panel de parámetros -->
+  <aside class="panel" aria-label="Parámetros del análisis">
+
+    <div class="field">
+      <span class="lbl" id="lbl-destino">Destino</span>
+      <div class="dests" role="group" aria-labelledby="lbl-destino">
+        {% for nombre, d in destinos.items() %}
+        <button type="button" class="dest" data-dest="{{ nombre }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">
+          <span class="disc disc-{{ nombre|lower }}" aria-hidden="true"></span>
+          <span class="dest-name">{{ nombre }}</span>
+          <span class="dest-fact">gravedad {{ d.gravedad }} m/s²</span>
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="lbl" for="consulta">Buscar un lugar</label>
+      <input type="text" id="consulta" value="Río Tinto" placeholder="Ciudad, desierto, volcán…" autocomplete="off">
+      <select id="resultados" aria-label="Resultados de la búsqueda" disabled></select>
+      <p class="hint" id="busqueda-msg" aria-live="polite"></p>
+    </div>
+
+    <div class="field">
+      <label class="lbl" for="geologia">Terreno predominante</label>
+      <select id="geologia">
+        {% for g in geologias %}
+        <option value="{{ g }}" {% if g == geo_default %}selected{% endif %}>{{ g }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <fieldset class="field">
+      <legend class="lbl">Superponer en el radar y la serie</legend>
+      {% for r in referencias %}
+      <label class="check">
+        <input type="checkbox" name="ref" value="{{ r }}" {% if loop.first %}checked{% endif %}>
+        <span>{{ r }}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+
+    <button type="button" class="btn btn-primary" id="btnAnalizar" disabled>Analizar compatibilidad</button>
+
+    <div class="field scan-box">
+      <p class="hint">Evalúa {{ n_candidatos }} lugares de una vez (análogos conocidos y lugares de control). Tarda unos minutos la primera vez.</p>
+      <button type="button" class="btn btn-ghost" id="btnScan">Escanear candidatos</button>
+    </div>
+  </aside>
+
+  <!-- ====================================================== Contenido -->
+  <main>
+    <div class="tabs" role="tablist" aria-label="Secciones">
+      <button class="tab" role="tab" id="t-res"  data-tab="res"  aria-selected="true"  aria-controls="tab-res">Resultado</button>
+      <button class="tab" role="tab" id="t-scan" data-tab="scan" aria-selected="false" aria-controls="tab-scan" tabindex="-1">Escanear candidatos</button>
+      <button class="tab" role="tab" id="t-base" data-tab="base" aria-selected="false" aria-controls="tab-base" tabindex="-1">Base de referencia</button>
+      <button class="tab" role="tab" id="t-met"  data-tab="met"  aria-selected="false" aria-controls="tab-met"  tabindex="-1">Metodología</button>
+    </div>
+
+    <!-- ---------------------------------------------------- Resultado -->
+    <section class="tabpanel" id="tab-res" role="tabpanel" aria-labelledby="t-res">
+      <div class="msg" id="res-msg" aria-live="polite">
+        <h2>Elige un lugar y compáralo</h2>
+        <p>Selecciona la Luna o Marte, busca una ciudad, un desierto o un volcán en el panel izquierdo y presiona <strong>Analizar compatibilidad</strong>.</p>
+      </div>
+
+      <div class="res" id="res" hidden>
+        <div class="notice" id="aviso" role="status" hidden></div>
+
+        <section class="score">
+          <h2 id="sc-titulo"></h2>
+          <div class="score-row">
+            <div class="score-num"><span id="sc-val"></span><small>%</small></div>
+            <div>
+              <p class="score-nivel" id="sc-nivel"></p>
+              <p class="muted" id="sc-sub"></p>
+            </div>
+          </div>
+          <div class="scale" id="scale" aria-hidden="true">
+            <div class="scale-track" id="scale-track"></div>
+            <div class="scale-labels"><span style="flex:20">Muy bajo</span><span style="flex:20">Bajo</span><span style="flex:20">Moderado</span><span style="flex:40">Alto</span></div>
+          </div>
+          <p class="caption">Los triángulos marcan dónde caen los análogos de referencia (pasa el cursor para ver cuáles).</p>
+        </section>
+
+        <div class="two">
+          <section>
+            <h3>Perfil por variable</h3>
+            <div id="radar" class="plot plot-radar"></div>
+          </section>
+          <section>
+            <h3>Veredicto</h3>
+            <div id="veredicto" class="verdict"></div>
+          </section>
+        </div>
+
+        <section>
+          <h3>Ranking de análogos</h3>
+          <div id="ranking" class="plot plot-ranking"></div>
+        </section>
+
+        <section>
+          <h3 id="serie-titulo"></h3>
+          <div class="controls">
+            <div class="seg-control" id="serie-vars" role="radiogroup" aria-label="Variable de la serie"></div>
+            <label class="check"><input type="checkbox" id="serie-anom"><span>Ver como diferencia respecto al promedio del periodo</span></label>
+          </div>
+          <div id="serie" class="plot plot-serie"></div>
+          <div class="stats" id="tendencias"></div>
+          <p class="caption" id="serie-nota"></p>
+        </section>
+
+        <section>
+          <h3>Perfiles más parecidos</h3>
+          <p class="caption" id="perfiles-nota"></p>
+          <div class="profiles" id="perfiles"></div>
+        </section>
+
+        <section>
+          <h3>Datos medidos</h3>
+          <div class="table-wrap"><table class="data" id="tabla"></table></div>
+        </section>
+
+        <section>
+          <h3>Datos satelitales de NASA para esta zona</h3>
+          <p id="cmr-intro"></p>
+          <ul class="list" id="cmr"></ul>
+          <p class="caption" id="cmr-nota"></p>
+        </section>
+
+        <section>
+          <h3>Informe generado</h3>
+          <pre class="report" id="informe"></pre>
+          <div class="actions">
+            <button type="button" class="btn btn-primary" id="dl-informe">Descargar informe (.txt)</button>
+            <button type="button" class="btn btn-ghost" id="dl-csv">Descargar tabla de datos (CSV)</button>
+          </div>
+        </section>
+
+        <section>
+          <h3>Ubicaciones</h3>
+          <div id="mapa" class="plot plot-map"></div>
+        </section>
+      </div>
+
+      <details class="glosario" id="glosario" hidden>
+        <summary>Glosario: ¿qué significan estas variables?</summary>
+        <ul class="list">
+          <li><strong>Temperatura y amplitud térmica:</strong> si el lugar sufre extremos parecidos a los del destino. Pesan poco porque pocos lugares de la Tierra se acercan a la Luna o a Marte.</li>
+          <li><strong>Radiación:</strong> dosis estimada solo por altitud. En la Tierra la atmósfera y el campo magnético reducen la dosis, por eso el puntaje suele ser bajo.</li>
+          <li><strong>Aridez/Agua:</strong> usa la precipitación media anual (NASA POWER) y reduce el puntaje si hay lagos o costa a menos de 10 km (OpenStreetMap).</li>
+          <li><strong>Relieve:</strong> desnivel en unos 10 km (SRTM). Ni demasiado plano ni extremo: la banda ideal es de 150 a 1500 m.</li>
+          <li><strong>Geología:</strong> el terreno que eliges frente al destino mediante una matriz de similitud. Es la variable que más peso tiene.</li>
+          <li><strong>Presión y gravedad:</strong> se muestran, pero no entran en el índice, porque ningún sitio terrestre puede igualar el vacío lunar, la atmósfera marciana ni su gravedad.</li>
+        </ul>
+      </details>
+    </section>
+
+    <!-- ---------------------------------------------------- Escaneo -->
+    <section class="tabpanel" id="tab-scan" role="tabpanel" aria-labelledby="t-scan" hidden>
+      <div class="msg" id="scan-msg" aria-live="polite">
+        <h2>Descubre qué lugares se parecen más</h2>
+        <p>Presiona <strong>Escanear candidatos</strong> en el panel izquierdo. Se evalúan {{ n_candidatos }} lugares (análogos conocidos y lugares de control) y se ordenan según su similitud con el destino elegido. La primera vez tarda unos minutos porque las fuentes públicas limitan las consultas.</p>
+      </div>
+
+      <div class="msg" id="scan-progreso" hidden aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="scan-progreso-txt"></p>
+        <div class="progress"><i id="scan-barra" style="width:0%"></i></div>
+      </div>
+
+      <div class="res" id="scan" hidden>
+        <p id="scan-intro"></p>
+        <div class="metrics" id="scan-metricas"></div>
+        <div class="table-wrap"><table class="data" id="scan-tabla"></table></div>
+        <p class="caption" id="scan-nota"></p>
+        <h3>Ranking</h3>
+        <div id="scan-bar" class="plot"></div>
+        <h3>Mapa</h3>
+        <div id="scan-mapa" class="plot plot-map"></div>
+        <div class="actions"><button type="button" class="btn btn-primary" id="dl-scan">Descargar ranking (CSV)</button></div>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------- Base de referencia -->
+    <section class="tabpanel" id="tab-base" role="tabpanel" aria-labelledby="t-base" hidden>
+      <div id="base-contenido"><p class="muted">Cargando…</p></div>
+    </section>
+
+    <!-- ---------------------------------------------------- Metodología -->
+    <section class="tabpanel prose" id="tab-met" role="tabpanel" aria-labelledby="t-met" hidden>
+      <h3>¿Qué mide el índice (0-100&nbsp;%)?</h3>
+      <p>Mide la similitud <em>ambiental</em> entre un lugar de la Tierra y la Luna o Marte. A cada variable se le asigna un puntaje de 0 a 100 y el índice final es el promedio ponderado de las variables que tienen dato.</p>
+
+      <h3>Comparación con lo que existe en la Tierra</h3>
+      <p>Si el valor del destino no existe en ningún lugar terrestre (por ejemplo, 295&nbsp;°C de amplitud térmica en la Luna), el lugar se compara con el valor terrestre más cercano. Así el índice responde a «¿qué tan bien aproxima este sitio al destino, dentro de lo que la Tierra permite?».</p>
+
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>Variable</th><th>Fuente</th><th>Regla</th><th>Peso</th></tr></thead>
+          <tbody>
+            <tr><td>Geología</td><td>Selección del usuario</td><td>Matriz de similitud</td><td>2.0</td></tr>
+            <tr><td>Aridez/Agua</td><td>NASA POWER + OpenStreetMap</td><td><code>100 − 60 × precipitación (mm/día)</code>; × 0.75 si hay agua a 10 km</td><td>1.5</td></tr>
+            <tr><td>Radiación</td><td>Estimada por altitud</td><td>Logarítmica, 3 décadas</td><td>1.0</td></tr>
+            <tr><td>Relieve</td><td>OpenTopoData SRTM</td><td>Banda ideal 150-1500 m</td><td>1.0</td></tr>
+            <tr><td>Temperatura</td><td>NASA POWER</td><td>Lineal, tolerancia 90&nbsp;°C</td><td>0.5</td></tr>
+            <tr><td>Amplitud térmica</td><td>NASA POWER</td><td>Lineal, tolerancia 40&nbsp;°C</td><td>0.5</td></tr>
+            <tr><td>Presión</td><td>Calculada desde la elevación</td><td>Logarítmica (solo informativa)</td><td>0</td></tr>
+            <tr><td>Gravedad</td><td>Constante terrestre</td><td>Lineal (solo informativa)</td><td>0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>La presión y la gravedad terrestres no son equiparables a las de la Luna o Marte, por eso se muestran en los datos pero no entran en el cálculo de similitud.</p>
+
+      <h3>Niveles</h3>
+      <p>ALTO ≥ 60 · MODERADO ≥ 40 · BAJO ≥ 20 · MUY BAJO &lt; 20.</p>
+
+      <h3>Escaneo de candidatos</h3>
+      <p>Aplica el mismo índice a una lista de lugares, entre ellos análogos conocidos y lugares de control (que no son análogos), y los ordena. Sirve para comprobar que el índice discrimina y para ver qué sitios se parecen más al destino. Como los pesos y umbrales se calibraron con análogos conocidos, no es una validación independiente.</p>
+
+      <h3>Perfiles más parecidos</h3>
+      <p>Compara el patrón de puntajes por variable del lugar analizado con el de cada análogo, usando las mismas variables y pesos del índice.</p>
+
+      <h3>Fuentes de datos</h3>
+      <p>NASA POWER (<a href="https://power.larc.nasa.gov" target="_blank" rel="noopener">power.larc.nasa.gov</a>), SRTM vía OpenTopoData (<a href="https://www.opentopodata.org" target="_blank" rel="noopener">opentopodata.org</a>), Open-Meteo (<a href="https://open-meteo.com" target="_blank" rel="noopener">open-meteo.com</a>), OpenStreetMap y Overpass API (<a href="https://overpass-api.de" target="_blank" rel="noopener">overpass-api.de</a>), y el catálogo CMR de NASA Earthdata.</p>
+
+      <h3>Limitaciones</h3>
+      <p>Los valores de la Luna, Marte y de los análogos de referencia son aproximados. El índice no mide mineralogía ni química (salvo a través del tipo de terreno elegido): por ejemplo, Río Tinto es un análogo de Marte por su química, no por su clima. La radiación se estima solo por altitud. El perfil de la Luna es genérico y no describe un sitio específico de base lunar. SRTM no cubre latitudes sobre unos 60°, por lo que el relieve falta en sitios polares. Los pesos y umbrales son decisiones de diseño, calibradas con análogos conocidos, y no una medida científica absoluta.</p>
+    </section>
+  </main>
+</div>
+
+<script type="application/json" id="config">{{ config|tojson }}</script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
